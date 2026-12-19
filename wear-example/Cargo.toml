@@ -1,0 +1,11 @@
+[package]
+name = "wear-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Dresses generated characters in FBX models you own (loaded with ufbx). Kept out of the published crate.
+[dependencies]
+bevy = "0.20"
+mugon-sdk-characters-bevy = { path = ".." }
+ufbx = "0.9"

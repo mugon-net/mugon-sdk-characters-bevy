@@ -1,0 +1,39 @@
+[package]
+name = "mugon-sdk-characters-bevy"
+version = "0.1.0"
+edition = "2024"
+description = "Procedural low-poly stylized characters for Bevy: a small code becomes a rigged, skinned character."
+license = "MIT"
+repository = "https://github.com/mugon-net/mugon-sdk-characters-bevy"
+readme = "README.md"
+keywords = ["bevy", "gamedev", "characters", "procedural", "mugon"]
+categories = ["game-development", "graphics", "wasm"]
+include = ["src/**/*", "examples/**/*", "README.md", "LICENSE-MIT", "Cargo.toml"]
+
+[package.metadata.docs.rs]
+targets = ["wasm32-unknown-unknown"]
+
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_curve", "bevy_pbr", "bevy_animation", "bevy_render", "bevy_asset", "bevy_mesh"] }
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
+libm = "0.2"
+
+[features]
+examples = ["bevy/default"]
+
+[[example]]
+name = "bench"
+required-features = ["examples"]
+
+[[example]]
+name = "decals"
+required-features = ["examples"]
+
+[[example]]
+name = "overrides"
+required-features = ["examples"]
+
+[[example]]
+name = "preview"
+required-features = ["examples"]
