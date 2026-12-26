@@ -28,6 +28,7 @@ Run the examples with `cargo run --example preview --features examples` (also `d
 | `mugon-sdk-characters-bevy` | Bevy |
 | --- | --- |
 | 0.1 | 0.20 |
+| 0.2 | 0.20 |
 
 ## Versions and output
 

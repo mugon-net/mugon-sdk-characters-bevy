@@ -96,6 +96,8 @@ pub struct HeadParams {
     pub ear_style: EarStyle,
     pub ear_size: Unorm8,
     pub cheeks: Unorm8,
+    #[serde(default)]
+    pub head_shape: HeadShape,
 }
 
 impl Default for HeadParams {
@@ -122,6 +124,7 @@ impl Default for HeadParams {
             ear_style: EarStyle::default(),
             ear_size: MID,
             cheeks: MID,
+            head_shape: HeadShape::default(),
         }
     }
 }
@@ -182,10 +185,15 @@ style_enum!(SleeveStyle { Long = 0, Elbow = 3, Short = 1, Puffed = 4, None = 2 }
 style_enum!(BottomStyle { Trousers = 0, Baggy = 4, Shorts = 1, Skirt = 2, LongSkirt = 3 });
 style_enum!(FootStyle { Boots = 0, HighBoots = 1, Shoes = 2, Sandals = 3, Barefoot = 4 });
 style_enum!(HatStyle { None = 0, Hood = 1, Wizard = 2, Cap = 3, Bandana = 4, Headband = 5, Brimmed = 6, Helmet = 7, Circlet = 8 });
-style_enum!(EyeStyle { Slit = 0, Round = 1, Almond = 2, Sleepy = 3, Lashes = 4 });
+style_enum!(EyeStyle { Slit = 0, Round = 1, Almond = 2, Sleepy = 3, Lashes = 4, Wide = 5, Happy = 6, Angry = 7 });
 style_enum!(BrowStyle { Straight = 0, Arched = 1, Angled = 2, Tapered = 3, Bushy = 4, Thin = 5, Unibrow = 6 });
 style_enum!(NoseStyle { Wedge = 0, Button = 1, Hooked = 2, Broad = 3, Pointed = 4, Snub = 5 });
-style_enum!(MouthStyle { Neutral = 0, Smile = 1, Frown = 2, Smirk = 3, Pout = 4 });
+style_enum!(MouthStyle { Neutral = 0, Smile = 1, Frown = 2, Smirk = 3, Pout = 4, OpenGrin = 5, Surprised = 6, TongueOut = 7 });
+style_enum!(HeadShape { Classic = 0, Round = 1, Square = 2, Long = 3, Heart = 4 });
+style_enum!(
+    /// The eye patch covers the character's left eye.
+    Eyewear { None = 0, RoundGlasses = 1, SquareGlasses = 2, Sunglasses = 3, EyePatch = 4 }
+);
 style_enum!(EarStyle { Round = 0, Pointed = 1, Elf = 2 });
 style_enum!(
     /// Tattoo and face paint designs (see [`crate::decal::DecalMask::design`]).
@@ -245,6 +253,8 @@ pub struct Outfit {
     pub scarf: bool,
     pub gloves: bool,
     pub pauldrons: bool,
+    #[serde(default)]
+    pub eyewear: Eyewear,
 }
 
 /// A tattoo or face paint: a design on a spot of the body, in one colour. Sliders are centered

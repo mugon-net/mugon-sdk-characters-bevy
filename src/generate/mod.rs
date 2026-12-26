@@ -119,6 +119,16 @@ mod tests {
                 }
             }
         }
+        for &shape in HeadShape::ALL {
+            for &eyewear in Eyewear::ALL {
+                for &eyes in EyeStyle::ALL {
+                    for &mouth in MouthStyle::ALL {
+                        (r.head.head_shape, r.outfit.eyewear, r.head.eye_style, r.head.mouth_style) = (shape, eyewear, eyes, mouth);
+                        check(&r, "shape/eyewear/eyes/mouth");
+                    }
+                }
+            }
+        }
         for &top in TopStyle::ALL {
             for &sleeves in SleeveStyle::ALL {
                 for &bottom in BottomStyle::ALL {

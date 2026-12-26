@@ -15,7 +15,7 @@ use bevy::math::Vec3;
 use super::masks;
 use super::{gpu_decal, joint_parts, markings_decals, GpuDecal, MAX_DECALS};
 use crate::generate::{proportions, Generated};
-use crate::palette::ColorSlot;
+use crate::palette::{ColorSlot, Palette};
 use crate::recipe::Recipe;
 
 /// Pieces per triangle edge for a triangle a decal touches.
@@ -135,8 +135,8 @@ fn shade(decals: &[GpuDecal], rest: Vec3, normal: Vec3, slot: ColorSlot, part: u
     color
 }
 
-fn slot_color(recipe: &Recipe, slot: ColorSlot) -> [f32; 3] {
-    let [red, green, blue] = recipe.palette.get(slot);
+fn slot_color(palette: &Palette, slot: ColorSlot) -> [f32; 3] {
+    let [red, green, blue] = palette.get(slot);
     let linear = Color::srgb_u8(red, green, blue).to_linear();
     [linear.red, linear.green, linear.blue]
 }
@@ -177,12 +177,14 @@ pub fn bake_colors(generated: &Generated, recipe: &Recipe) -> BakedMesh {
         .map(|decal| gpu_decal(decal, &generated.skeleton, &generated.face, scale))
         .collect();
     let part_of = joint_parts(&generated.skeleton);
+    let mut palette = recipe.palette.clone();
+    palette.upgrade_lips();
 
     let mut out = BakedMesh::default();
     for triangle in 0..mesh.positions.len() / 3 {
         let corners = [triangle * 3, triangle * 3 + 1, triangle * 3 + 2];
         let slot = mesh.slots[corners[0]];
-        let base = slot_color(recipe, slot);
+        let base = slot_color(&palette, slot);
         let normal = Vec3::from_array(mesh.normals[corners[0]]);
         let points = corners.map(|corner| Vec3::from_array(mesh.positions[corner]));
         let skin = corners.map(|corner| (mesh.joints[corner], mesh.weights[corner]));

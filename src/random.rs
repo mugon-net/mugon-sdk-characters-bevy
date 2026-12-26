@@ -3,8 +3,8 @@
 
 use crate::palette::{ColorSlot, Palette};
 use crate::recipe::{
-    u8n, BeardParams, BeardStyle, BodyParams, BodySpot, BottomStyle, BrowStyle, EarStyle, EyeStyle, FootStyle, HairParams, HairStyle, HatStyle, HeadParams, Makeup,
-    MakeupLayer, Markings, MouthStyle, NoseStyle, Outfit, Recipe, SleeveStyle, Tattoo, TattooDesign, TopStyle, Unorm8,
+    u8n, BeardParams, BeardStyle, BodyParams, BodySpot, BottomStyle, BrowStyle, EarStyle, EyeStyle, Eyewear, FootStyle, HairParams, HairStyle, HatStyle, HeadParams, HeadShape,
+    Makeup, MakeupLayer, Markings, MouthStyle, NoseStyle, Outfit, Recipe, SleeveStyle, Tattoo, TattooDesign, TopStyle, Unorm8,
 };
 
 /// SplitMix64: tiny, fast, and fixed forever (unlike `rand`'s default generators).
@@ -129,6 +129,8 @@ pub const CLOTH_COLORS: &[[u8; 3]] = &[
 
 pub const LEATHER_COLORS: &[[u8; 3]] = &[[150, 110, 70], [120, 80, 50], [96, 64, 40], [140, 100, 64], [70, 48, 34], [52, 40, 34], [40, 36, 36], [110, 60, 44]];
 
+pub const EYEWEAR_COLORS: &[[u8; 3]] = &[[34, 32, 36], [90, 60, 40], [170, 172, 176], [210, 170, 80], [140, 50, 46], [44, 70, 110]];
+
 pub const METAL_COLORS: &[[u8; 3]] = &[[170, 172, 176], [120, 124, 130], [70, 72, 78], [210, 170, 80], [176, 120, 70], [200, 200, 210]];
 
 /// Tattoo inks: black, faded blue-black, dark green, red, ochre, and fantasy white / blue.
@@ -234,7 +236,7 @@ pub fn random_body(rng: &mut Rng) -> BodyParams {
 }
 
 pub fn random_head(rng: &mut Rng) -> HeadParams {
-    HeadParams {
+    let mut head = HeadParams {
         jaw_width: rng.ubell(),
         chin: rng.ubell(),
         nose_size: rng.ubell(),
@@ -243,19 +245,56 @@ pub fn random_head(rng: &mut Rng) -> HeadParams {
         eye_size: rng.around_mid(0.8),
         eye_height: rng.around_mid(0.6),
         eye_tilt: rng.around_mid(0.8),
-        eye_style: rng.pick(&[EyeStyle::Slit, EyeStyle::Slit, EyeStyle::Round, EyeStyle::Almond, EyeStyle::Sleepy, EyeStyle::Lashes]),
+        eye_style: rng.pick(&{
+            use EyeStyle::*;
+            [Slit, Slit, Round, Round, Almond, Almond, Sleepy, Sleepy, Lashes, Lashes, Wide, Happy, Angry]
+        }),
         brow_style: rng.pick(&[BrowStyle::Straight, BrowStyle::Straight, BrowStyle::Arched, BrowStyle::Angled, BrowStyle::Tapered, BrowStyle::Bushy, BrowStyle::Thin]),
         brow_height: rng.around_mid(0.6),
         brow_tilt: rng.around_mid(0.8),
         nose_style: rng.pick(NoseStyle::ALL),
         nose_width: rng.around_mid(0.8),
         nose_length: rng.around_mid(0.8),
-        mouth_style: rng.pick(&[MouthStyle::Neutral, MouthStyle::Neutral, MouthStyle::Smile, MouthStyle::Frown, MouthStyle::Smirk, MouthStyle::Pout]),
+        mouth_style: rng.pick(&{
+            use MouthStyle::*;
+            [Neutral, Neutral, Neutral, Smile, Smile, Frown, Frown, Smirk, Smirk, Pout, OpenGrin, Surprised, TongueOut]
+        }),
         mouth_width: rng.around_mid(0.8),
         lips: rng.around_mid(0.8),
         ear_style: rng.pick(&[EarStyle::Round, EarStyle::Round, EarStyle::Round, EarStyle::Round, EarStyle::Pointed, EarStyle::Elf]),
         ear_size: rng.around_mid(0.7),
         cheeks: rng.around_mid(0.8),
+        head_shape: rng.pick(&{
+            use HeadShape::*;
+            [Classic, Classic, Classic, Round, Square, Long, Heart]
+        }),
+    };
+    exaggerate(rng, &mut head);
+    head
+}
+
+/// Pushes one or two features towards an extreme, so faces differ from each other.
+fn exaggerate(rng: &mut Rng, head: &mut HeadParams) {
+    let features = [
+        &mut head.jaw_width,
+        &mut head.chin,
+        &mut head.cheeks,
+        &mut head.eye_size,
+        &mut head.eye_tilt,
+        &mut head.brow_thickness,
+        &mut head.brow_tilt,
+        &mut head.nose_size,
+        &mut head.nose_width,
+        &mut head.nose_length,
+        &mut head.mouth_width,
+        &mut head.lips,
+        &mut head.ear_size,
+    ];
+    let count = if rng.chance(0.5) { 2 } else { 1 };
+    for _ in 0..count {
+        let index = (rng.next_u64() % features.len() as u64) as usize;
+        let value = rng.range(0.0, 0.18);
+        *features[index] = u8n(if rng.chance(0.5) { value } else { 1.0 - value });
     }
 }
 
@@ -287,6 +326,7 @@ pub fn random_palette(rng: &mut Rng) -> Palette {
     let leather = rng.pick(LEATHER_COLORS);
     p.set(ColorSlot::Leather, leather);
     p.set(ColorSlot::LeatherDark, shade(leather, 0.7));
+    p.set(ColorSlot::Eyewear, rng.pick(EYEWEAR_COLORS));
     p
 }
 
@@ -340,6 +380,12 @@ pub fn random_outfit(rng: &mut Rng, masculine: bool) -> Outfit {
         scarf: rng.chance(0.12),
         gloves: rng.chance(0.15),
         pauldrons: rng.chance(0.1),
+        eyewear: if rng.chance(0.15) {
+            use Eyewear::*;
+            rng.pick(&[RoundGlasses, RoundGlasses, SquareGlasses, SquareGlasses, Sunglasses, EyePatch])
+        } else {
+            Eyewear::None
+        },
     }
 }
 

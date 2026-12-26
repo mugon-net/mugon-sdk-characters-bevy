@@ -189,10 +189,11 @@ fn rebuild_characters(
         if !dirty {
             continue;
         }
-        let recipe = match &overrides {
-            Some(o) => o.applied_to(&character.0),
-            None => character.0.clone(),
-        };
+        let mut recipe = character.0.clone();
+        recipe.palette.upgrade_lips();
+        if let Some(overrides) = &overrides {
+            overrides.apply(&mut recipe);
+        }
         // Same effective recipe (e.g. an override hid the change): nothing to rebuild.
         if parts.is_some_and(|p| p.recipe == recipe && p.hidden == hidden) {
             continue;

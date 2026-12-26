@@ -29,8 +29,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::palette::ColorSlot;
 use crate::recipe::{
-    BeardStyle, BodySpot, BottomStyle, BrowStyle, EarStyle, EyeStyle, FootStyle, HairStyle, HatStyle, MakeupLayer, Markings, MouthStyle, NoseStyle, Recipe, SleeveStyle,
-    Tattoo, TattooDesign, TopStyle, Unorm8,
+    BeardStyle, BodySpot, BottomStyle, BrowStyle, EarStyle, EyeStyle, Eyewear, FootStyle, HairStyle, HatStyle, HeadShape, MakeupLayer, Markings, MouthStyle, NoseStyle, Recipe,
+    SleeveStyle, Tattoo, TattooDesign, TopStyle, Unorm8,
 };
 
 pub const PREFIX: &str = "MC";
@@ -156,6 +156,7 @@ pub fn encode(r: &Recipe) -> String {
             h.ear_style.id(),
             h.ear_size.0,
             h.cheeks.0,
+            h.head_shape.id(),
         ],
     );
     let hr = &r.hair;
@@ -169,7 +170,7 @@ pub fn encode(r: &Recipe) -> String {
             flags |= bit;
         }
     }
-    record(&mut out, tag::OUTFIT, &[o.top.id(), o.sleeves.id(), o.bottom.id(), o.feet.id(), o.hat.id(), flags]);
+    record(&mut out, tag::OUTFIT, &[o.top.id(), o.sleeves.id(), o.bottom.id(), o.feet.id(), o.hat.id(), flags, o.eyewear.id()]);
     let colors: Vec<u8> = r.palette.0.iter().flatten().copied().collect();
     record(&mut out, tag::PALETTE, &colors);
     let m = &r.markings;
@@ -289,6 +290,7 @@ fn decode_v2(mut data: &[u8]) -> Result<Recipe, CodeError> {
                 f.id(18, &mut h.ear_style, EarStyle::from_id);
                 f.unorm(19, &mut h.ear_size);
                 f.unorm(20, &mut h.cheeks);
+                f.id(21, &mut h.head_shape, HeadShape::from_id);
             }
             tag::HAIR => {
                 f.id(0, &mut r.hair.style, HairStyle::from_id);
@@ -315,6 +317,7 @@ fn decode_v2(mut data: &[u8]) -> Result<Recipe, CodeError> {
                         *field = flags & bit != 0;
                     }
                 }
+                f.id(6, &mut o.eyewear, Eyewear::from_id);
             }
             tag::PALETTE => {
                 for (slot, rgb) in payload.as_chunks::<3>().0.iter().take(ColorSlot::COUNT).enumerate() {
@@ -409,6 +412,7 @@ mod tests {
                 ear_style: EarStyle::Elf,
                 ear_size: Unorm8(32),
                 cheeks: Unorm8(34),
+                head_shape: HeadShape::Heart,
             },
             hair: HairParams { style: HairStyle::Ponytail, length: Unorm8(122), volume: Unorm8(133), seed: 40000 },
             beard: BeardParams { style: BeardStyle::Full, length: Unorm8(144) },
@@ -425,6 +429,7 @@ mod tests {
                 scarf: false,
                 gloves: true,
                 pauldrons: false,
+                eyewear: Eyewear::EyePatch,
             },
             palette: p,
             markings: Markings {
@@ -445,7 +450,21 @@ mod tests {
     /// `sample()` in format 2. Pre-release (no codes in the wild yet): update it when changing
     /// the format on purpose. Once codes have been published, never update it; see
     /// docs/CODE_FORMAT.md.
-    const V2_SAMPLE: &str = "MCAgIKCxYhLDcMDQ4PEAMVQk1YY28VFxgDBhkaAhscAx0fAiAiBAUFeoVAnAUCA5AGBgIBAQICLQcnAQIDCwwNFRYXHyAhKSorMzQ1PT4_R0hJUVJTW1xdZWZnb3BxeXp7CBcLAgwKFB6MZFqgyAMPFcgeKG6AgID_AAkQllo8eP8UFBQA1m5uWqAeMsMR";
+    const V2_SAMPLE: &str = "MCAgIKCxYhLDcMDQ4PEAMWQk1YY28VFxgDBhkaAhscAx0fAiAiBAQFBXqFQJwFAgOQBgcCAQECAi0EBy0BAgMLDA0VFhcfICEpKiszNDU9Pj9HSElRUlNbXF1lZmdvcHF5enuDhIWNjo8IFwsCDAoUHoxkWqDIAw8VyB4oboCAgP8ACRCWWjx4_xQUFADWbm5aoB4yDak";
+
+    /// `sample()` as version 0.1 wrote it.
+    const V2_SAMPLE_0_1: &str = "MCAgIKCxYhLDcMDQ4PEAMVQk1YY28VFxgDBhkaAhscAx0fAiAiBAUFeoVAnAUCA5AGBgIBAQICLQcnAQIDCwwNFRYXHyAhKSorMzQ1PT4_R0hJUVJTW1xdZWZnb3BxeXp7CBcLAgwKFB6MZFqgyAMPFcgeKG6AgID_AAkQllo8eP8UFBQA1m5uWqAeMsMR";
+
+    #[test]
+    fn codes_from_0_1_decode_with_defaults_for_new_fields() {
+        let mut expected = sample();
+        expected.head.head_shape = HeadShape::default();
+        expected.outfit.eyewear = Eyewear::default();
+        for slot in [ColorSlot::Eyewear, ColorSlot::MouthInside] {
+            expected.palette.set(slot, Palette::default().get(slot));
+        }
+        assert_eq!(decode(V2_SAMPLE_0_1).unwrap(), expected);
+    }
 
     /// Raw bytes of a code (without checksum).
     fn bytes(code: &str) -> Vec<u8> {
@@ -573,6 +592,8 @@ mod tests {
         check(EarStyle::ALL, EarStyle::RETIRED_IDS, EarStyle::id, EarStyle::from_id);
         check(TattooDesign::ALL, TattooDesign::RETIRED_IDS, TattooDesign::id, TattooDesign::from_id);
         check(BodySpot::ALL, BodySpot::RETIRED_IDS, BodySpot::id, BodySpot::from_id);
+        check(HeadShape::ALL, HeadShape::RETIRED_IDS, HeadShape::id, HeadShape::from_id);
+        check(Eyewear::ALL, Eyewear::RETIRED_IDS, Eyewear::id, Eyewear::from_id);
     }
 
     #[test]

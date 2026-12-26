@@ -67,10 +67,10 @@ impl Surfaces {
     pub const METAL: Surfaces = Surfaces(1 << ColorSlot::Metal as u16);
     /// Skin and lips.
     pub const BODY: Surfaces = Surfaces(Self::SKIN.0 | Self::LIPS.0);
-    /// Everything worn: cloth, leather, metal.
-    pub const GEAR: Surfaces = Surfaces(Self::CLOTH.0 | Self::LEATHER.0 | Self::METAL.0);
+    /// Everything worn: cloth, leather, metal, eyewear.
+    pub const GEAR: Surfaces = Surfaces(Self::CLOTH.0 | Self::LEATHER.0 | Self::METAL.0 | 1 << ColorSlot::Eyewear as u16);
     /// Everything but the eyes.
-    pub const ALL: Surfaces = Surfaces(Self::BODY.0 | Self::HAIR.0 | Self::GEAR.0);
+    pub const ALL: Surfaces = Surfaces(Self::BODY.0 | Self::HAIR.0 | Self::GEAR.0 | 1 << ColorSlot::MouthInside as u16);
 
     pub fn of(slot: ColorSlot) -> Surfaces {
         Surfaces(1 << slot as u16)

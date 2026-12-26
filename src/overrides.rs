@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::palette::{ColorSlot, Palette};
 use crate::recipe::{
-    BeardParams, BeardStyle, BodyParams, BottomStyle, BrowStyle, EarStyle, EyeStyle, FootStyle, HairParams, HairStyle, HatStyle, HeadParams, Makeup, Markings, MouthStyle, NoseStyle,
-    Outfit, Recipe, SleeveStyle, Tattoo, TopStyle, Unorm8,
+    BeardParams, BeardStyle, BodyParams, BottomStyle, BrowStyle, EarStyle, EyeStyle, Eyewear, FootStyle, HairParams, HairStyle, HatStyle, HeadParams, HeadShape, Makeup, Markings,
+    MouthStyle, NoseStyle, Outfit, Recipe, SleeveStyle, Tattoo, TopStyle, Unorm8,
 };
 
 /// A struct with the same fields as `$target`, each optional.
@@ -96,6 +96,7 @@ partial!(
         ear_style: EarStyle,
         ear_size: Unorm8,
         cheeks: Unorm8,
+        head_shape: HeadShape,
     }
 );
 partial!(
@@ -122,6 +123,7 @@ partial!(
         scarf: bool,
         gloves: bool,
         pauldrons: bool,
+        eyewear: Eyewear,
     }
 );
 

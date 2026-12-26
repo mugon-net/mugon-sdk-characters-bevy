@@ -7,12 +7,14 @@ use super::lerp;
 use crate::mesh::{frame, loft, loft_inside, loft_panel, shell, MeshData, Ring, Shell, Skin, Vert};
 use crate::palette::ColorSlot as C;
 use crate::random::Rng;
-use crate::recipe::{BeardStyle, BrowStyle, EarStyle, EyeStyle, HairStyle, HatStyle, MouthStyle, NoseStyle, Recipe};
+use crate::recipe::{BeardStyle, BrowStyle, EarStyle, EyeStyle, Eyewear, HairStyle, HatStyle, HeadShape, MouthStyle, NoseStyle, Recipe};
 use crate::rig::{Bone, Skeleton};
 
 const SIDES: usize = 8;
 const SQUARE: f32 = 0.55;
 const PI: f32 = core::f32::consts::PI;
+const EYE_SCALE: f32 = 1.09;
+const EYE_TALL: f32 = 1.28;
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -20,6 +22,32 @@ struct Row {
     hw: f32,
     hd: f32,
     z: f32,
+}
+
+/// How a head shape scales the skull rows (bottom to top).
+#[derive(Clone, Copy)]
+struct ShapeScale {
+    width: [f32; 6],
+    depth: f32,
+    tall: f32,
+}
+
+impl ShapeScale {
+    fn of(shape: HeadShape) -> Self {
+        let (width, depth, tall) = match shape {
+            HeadShape::Classic => ([1.0; 6], 1.0, 1.0),
+            HeadShape::Round => ([1.24, 1.18, 1.12, 1.11, 1.08, 1.16], 1.02, 0.89),
+            HeadShape::Square => ([1.72, 1.32, 1.07, 1.03, 1.05, 1.2], 1.0, 0.95),
+            HeadShape::Long => ([0.92, 0.91, 0.91, 0.92, 0.94, 0.95], 0.98, 1.16),
+            HeadShape::Heart => ([0.62, 0.8, 1.02, 1.1, 1.14, 1.14], 1.0, 1.0),
+        };
+        Self { width, depth, tall }
+    }
+
+    /// Width factor where hats sit.
+    fn crown(&self) -> f32 {
+        self.width[3].max(self.width[4])
+    }
 }
 
 /// Shared head measurements (bind pose, model space).
@@ -30,14 +58,15 @@ struct HeadFrame {
     /// Head scale.
     hs: f32,
     rows: [Row; 6],
+    shape: ShapeScale,
     skin: Skin,
     /// Skull ring centers and corners (bind pose), cached for `section`.
     corners: [(Vec3, [Vec3; SIDES]); 6],
 }
 
 impl HeadFrame {
-    fn new(ph: Vec3, e: f32, hs: f32, rows: [Row; 6], skin: Skin) -> Self {
-        let mut hf = HeadFrame { ph, e, hs, rows, skin, corners: [(Vec3::ZERO, [Vec3::ZERO; SIDES]); 6] };
+    fn new(ph: Vec3, e: f32, hs: f32, rows: [Row; 6], shape: ShapeScale, skin: Skin) -> Self {
+        let mut hf = HeadFrame { ph, e, hs, rows, shape, skin, corners: [(Vec3::ZERO, [Vec3::ZERO; SIDES]); 6] };
         for i in 0..6 {
             let ring = hf.ring(i, 0.0, C::Skin);
             let pts = crate::mesh::ring_points(&ring, SIDES);
@@ -62,8 +91,8 @@ impl HeadFrame {
     }
 
     fn ellipsoid(&self) -> (Vec3, Vec3) {
-        let c = Vec3::new(self.ph.x, self.e + 0.035 * self.hs, self.ph.z - 0.004 * self.hs);
-        (c, Vec3::new(0.114, 0.13, 0.128) * self.hs)
+        let c = Vec3::new(self.ph.x, self.e + 0.035 * self.shape.tall * self.hs, self.ph.z - 0.004 * self.hs);
+        (c, Vec3::new(0.114 * self.shape.crown(), 0.13 * self.shape.tall, 0.128 * self.shape.depth) * self.hs)
     }
 
     /// Point on the scalp. `az`: 0 = front, +PI/2 = character's left. `polar`: 0 = top.
@@ -178,20 +207,26 @@ pub fn build(mesh: &mut MeshData, sk: &Skeleton, r: &Recipe) -> super::FaceLandm
     let head = sk.bone(Bone::Head);
     let ph = sk.world_pos[head];
     let e = ph.y + 0.095 * hs;
-    let jw = lerp(0.85, 1.12, hp.jaw_width.f()) * lerp(0.84, 1.0, m);
+    let jw = lerp(0.7575, 1.2125, hp.jaw_width.f()) * lerp(0.84, 1.0, m);
     let rows = [
-        Row { dy: -0.106 - hp.chin.f() * 0.018, hw: 0.058 * jw * lerp(0.85, 1.0, m), hd: 0.06, z: 0.04 },
-        Row { dy: -0.064, hw: 0.097 * jw + hp.cheeks.c() * 0.006, hd: 0.099, z: 0.018 },
-        Row { dy: -0.02, hw: 0.112 + hp.cheeks.c() * 0.012, hd: 0.114, z: 0.008 },
+        Row { dy: -0.106 - (0.009 + (hp.chin.f() - 0.5) * 0.0288), hw: 0.058 * jw * lerp(0.85, 1.0, m), hd: 0.06, z: 0.04 },
+        Row { dy: -0.064, hw: 0.097 * jw + hp.cheeks.c() * 0.0105, hd: 0.099, z: 0.018 },
+        Row { dy: -0.02, hw: 0.112 + hp.cheeks.c() * 0.0168, hd: 0.114, z: 0.008 },
         Row { dy: 0.045, hw: 0.11, hd: 0.117, z: 0.0 },
         Row { dy: 0.112, hw: 0.097, hd: 0.106, z: -0.01 },
         Row { dy: 0.158, hw: 0.052, hd: 0.06, z: -0.015 },
     ];
-    let hf = HeadFrame::new(ph, e, hs, rows, Skin::one(head));
+    let shape = ShapeScale::of(hp.head_shape);
+    let rows = std::array::from_fn(|index| {
+        let row: Row = rows[index];
+        Row { dy: row.dy * shape.tall, hw: row.hw * shape.width[index], hd: row.hd * shape.depth, z: row.z }
+    });
+    let hf = HeadFrame::new(ph, e, hs, rows, shape, Skin::one(head));
 
     let rings: Vec<Ring> = (0..6).map(|i| hf.ring(i, 0.0, C::Skin)).collect();
     loft(mesh, &rings, SIDES, true, true);
     let landmarks = face(mesh, &hf, r);
+    eyewear(mesh, &hf, r, &landmarks);
     let hat = r.outfit.hat;
     if hat != HatStyle::Hood {
         hair(mesh, &hf, r, hat.covers_crown());
@@ -207,7 +242,8 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
     let rows = &hf.rows;
     let ff = front_factor();
     let face_z = |dy: f32| -> f32 {
-        let (a, b) = if dy < rows[2].dy { (rows[1], rows[2]) } else { (rows[2], rows[3]) };
+        let lower = (0..2).find(|&row| dy < rows[row + 1].dy).unwrap_or(2);
+        let (a, b) = (rows[lower], rows[lower + 1]);
         let t = ((dy - a.dy) / (b.dy - a.dy)).clamp(-0.5, 1.5);
         ph.z + lerp(a.z + a.hd * ff, b.z + b.hd * ff, t) * hs
     };
@@ -217,7 +253,7 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
     let spacing = lerp(0.036, 0.05, hp.eye_spacing.f());
     let m = r.body.masculinity.f();
     let ey = hp.eye_height.c() * 0.012;
-    let es = 1.0 + hp.eye_size.c() * 0.28;
+    let es = (1.0 + hp.eye_size.c() * 0.28) * EYE_SCALE;
     let mut lm = super::FaceLandmarks { head_scale: hs, ..Default::default() };
     // The widest eye must stay on the flat front of the face, or its outer end floats in front of
     // the skull where the facet turns away.
@@ -227,29 +263,38 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
     for sx in [-1.0f32, 1.0] {
         let cx = sx * spacing;
         // Eyes, almost flush with the face; tilt lifts the outer corners.
-        let tilt = hp.eye_tilt.c() * 0.3 + if hp.eye_style == EyeStyle::Almond { 0.12 } else { 0.0 };
+        let tilt = hp.eye_tilt.c() * 0.36 + if hp.eye_style == EyeStyle::Almond { 0.12 } else { 0.0 };
         let ax = Vec3::new(sx * libm::cosf(tilt), libm::sinf(tilt), 0.0);
         let ay = Vec3::new(-sx * libm::sinf(tilt), libm::cosf(tilt), 0.0);
         let c = at(cx, ey, -0.002).p;
         let eye = |mesh: &mut MeshData, off: Vec3, w: f32, h: f32, d: f32, slot: C| {
-            obox(mesh, c + (ax * off.x + ay * off.y + Vec3::Z * off.z) * hs, ax * w * es * hs, ay * h * es * hs, Vec3::Z * d * hs, sk1, slot);
+            obox(mesh, c + (ax * off.x + ay * off.y * es * EYE_TALL + Vec3::Z * off.z) * hs, ax * w * es * hs, ay * h * es * EYE_TALL * hs, Vec3::Z * d * hs, sk1, slot);
         };
         let slit_h = lerp(0.0085, 0.0065, m);
         lm.eyes[if sx > 0.0 { 0 } else { 1 }] = c;
         lm.eye_tilt = tilt;
+        let patched = sx > 0.0 && r.outfit.eyewear == Eyewear::EyePatch;
         let (hw, hh) = match hp.eye_style {
             EyeStyle::Slit | EyeStyle::Lashes => (0.0145, slit_h),
             EyeStyle::Round => (0.0135, 0.0105),
             EyeStyle::Almond => (0.016, 0.0068),
             EyeStyle::Sleepy => (0.014, 0.009),
+            EyeStyle::Wide => (0.0135, 0.0132),
+            EyeStyle::Happy => (0.0145, 0.0062),
+            EyeStyle::Angry => (0.014, 0.009),
         };
-        lm.eye_half = Vec2::new(hw, hh) * es * hs;
+        lm.eye_half = Vec2::new(hw, hh * EYE_TALL) * es * hs;
         match hp.eye_style {
-            EyeStyle::Slit => eye(mesh, Vec3::ZERO, 0.0145, slit_h, 0.004, C::Eyes),
+            _ if patched => {}
+            EyeStyle::Slit => {
+                eye(mesh, Vec3::ZERO, 0.0145, slit_h, 0.004, C::EyeWhite);
+                eye(mesh, Vec3::new(0.0, 0.0, 0.0015), 0.0072, slit_h, 0.004, C::Eyes);
+            }
             EyeStyle::Lashes => {
-                eye(mesh, Vec3::ZERO, 0.0145, slit_h, 0.004, C::Eyes);
+                eye(mesh, Vec3::ZERO, 0.0145, slit_h, 0.004, C::EyeWhite);
+                eye(mesh, Vec3::new(0.0, 0.0, 0.0015), 0.0072, slit_h, 0.004, C::Eyes);
                 // A lash flick at the outer corner.
-                let corner = c + (ax * 0.0145 * es + ay * 0.004) * hs;
+                let corner = c + (ax * 0.0145 * es + ay * 0.004 * es * EYE_TALL) * hs;
                 let fl = Vec3::new(sx * 0.6, 0.8, 0.0);
                 obox(mesh, corner + fl * 0.004 * hs, fl * 0.0045 * hs, Vec3::new(-0.8 * sx, 0.6, 0.0) * 0.0016 * hs, Vec3::Z * 0.003 * hs, sk1, C::Eyes);
             }
@@ -265,7 +310,29 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
                 eye(mesh, Vec3::ZERO, 0.014, 0.009, 0.004, C::EyeWhite);
                 eye(mesh, Vec3::new(0.0, -0.0015, 0.0015), 0.0068, 0.0068, 0.004, C::Eyes);
                 // Heavy upper lid.
-                eye(mesh, Vec3::new(0.0, 0.0055, 0.0028), 0.0155, 0.0048, 0.0045, C::SkinShade);
+                eye(mesh, Vec3::new(0.0, 0.0055, 0.0028), 0.0147, 0.0048, 0.0045, C::Skin);
+            }
+            EyeStyle::Wide => {
+                eye(mesh, Vec3::ZERO, 0.0135, 0.0132, 0.004, C::EyeWhite);
+                eye(mesh, Vec3::new(0.0, 0.0, 0.0015), 0.0058, 0.0066, 0.004, C::Eyes);
+            }
+            EyeStyle::Happy => {
+                // Closed: an upwards arc.
+                let arc: Vec<(Vec3, f32)> = (0..7)
+                    .map(|i| {
+                        let t = i as f32 / 3.0 - 1.0;
+                        (c + (ax * t * 0.0145 * es + ay * (0.0075 * (1.0 - t * t) - 0.003)) * hs, (0.0034 - 0.0012 * t * t) * es * hs)
+                    })
+                    .collect();
+                strip(mesh, &arc, 0.0045 * hs, sk1, C::Eyes);
+            }
+            EyeStyle::Angry => {
+                eye(mesh, Vec3::ZERO, 0.014, 0.009, 0.004, C::EyeWhite);
+                eye(mesh, Vec3::new(0.0, -0.0012, 0.0015), 0.0066, 0.0072, 0.004, C::Eyes);
+                // A lid slanting down towards the nose.
+                let along = (ax + ay * 0.42).normalize();
+                let across = (ay - ax * 0.42).normalize();
+                obox(mesh, c + (ay * 0.012 * es + Vec3::Z * 0.0028) * hs, along * 0.0158 * es * hs, across * 0.0072 * es * hs, Vec3::Z * 0.0045 * hs, sk1, C::Skin);
             }
         }
 
@@ -277,12 +344,25 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
 
     // Mouth (pushed out a little when a beard covers the area).
     let beard_off = match r.beard.style {
-        BeardStyle::Short | BeardStyle::Full | BeardStyle::Stubble | BeardStyle::Goatee => 0.012,
-        _ => 0.0,
+        BeardStyle::Full => 0.012,
+        BeardStyle::Short | BeardStyle::Goatee => 0.009,
+        BeardStyle::Chinstrap => 0.006,
+        BeardStyle::Stubble => 0.004,
+        BeardStyle::None | BeardStyle::Sideburns | BeardStyle::Mustache | BeardStyle::Handlebar => 0.0,
     };
-    let mw = 0.018 * (1.0 + hp.mouth_width.c() * 0.3);
-    let lh = 0.0045 * (1.0 + hp.lips.c() * 0.6);
+    let mw = 0.0252 * (1.0 + hp.mouth_width.c() * 0.3);
+    let lh = 0.006075 * (1.0 + hp.lips.c() * 0.6);
+    let mouth_dy = -0.072 * hf.shape.tall;
+    // Like the eyes, a wide mouth must not float off a narrow jaw.
+    let widest = hf.front_half_width(e + (mouth_dy - 0.004) * hs) / hs + 0.003;
+    let widen = match hp.mouth_style {
+        MouthStyle::OpenGrin => 1.1,
+        MouthStyle::Smile => 1.05,
+        _ => 1.0,
+    };
+    let mw = mw.min(widest / widen);
     let n = 7;
+    let z = -0.004 + beard_off;
     let mouth: Vec<(Vec3, f32)> = (0..n)
         .map(|i| {
             let t = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
@@ -292,20 +372,26 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
                 MouthStyle::Frown => (-0.005 * t * t + 0.002, lh * (1.0 - 0.4 * t * t), mw, 0.0),
                 MouthStyle::Smirk => (0.007 * t.max(0.0).powi(2) - 0.001 * t, lh * (1.0 - 0.35 * t * t), mw, 0.0),
                 MouthStyle::Pout => (0.0, lh * 1.5 * (1.0 - 0.5 * t * t), mw * 0.75, 0.002),
+                MouthStyle::OpenGrin | MouthStyle::Surprised | MouthStyle::TongueOut => (0.0, 0.0, mw, 0.0),
             };
             let x = t * w;
-            (at(x, -0.072 + y, -0.004 + beard_off + dz).p, th * hs)
+            (at(x, mouth_dy + y * 1.8, z + dz).p, th * hs)
         })
         .collect();
-    strip(mesh, &mouth, 0.005 * hs, sk1, C::Lips);
-    lm.mouth = at(0.0, -0.072, 0.0).p;
+    if matches!(hp.mouth_style, MouthStyle::OpenGrin | MouthStyle::Surprised | MouthStyle::TongueOut) {
+        open_mouth(mesh, hp.mouth_style, mw * widen, lh, hs, sk1, &|x, dy, dz| at(x, mouth_dy + dy, z + dz).p);
+    } else {
+        strip(mesh, &mouth, 0.005 * hs, sk1, C::Lips);
+    }
+    lm.mouth = at(0.0, mouth_dy, 0.0).p;
     lm.mouth_half_width = mw * hs;
-    lm.forehead = at(0.0, 0.068, 0.0).p;
-    lm.cheeks = [at(0.052, -0.03, 0.0).p, at(-0.052, -0.03, 0.0).p];
-    lm.chin = at(0.0, -0.1, 0.0).p;
+    lm.forehead = at(0.0, 0.068 * hf.shape.tall, 0.0).p;
+    let (cheek_x, cheek_y) = (0.052 * hf.shape.width[2], -0.03 * hf.shape.tall);
+    lm.cheeks = [at(cheek_x, cheek_y, 0.0).p, at(-cheek_x, cheek_y, 0.0).p];
+    lm.chin = at(0.0, -0.1 * hf.shape.tall, 0.0).p;
 
     // Ears: small wedges; pointed and elf ears grow a tip up and back.
-    let ez = 1.0 + hp.ear_size.c() * 0.3;
+    let ez = 1.0 + hp.ear_size.c() * 0.405;
     for sx in [-1.0f32, 1.0] {
         // The base sits inside the head (the skull's side curves in towards the back), so the
         // ear grows out of it with no gap; the outward offsets make up for the inset.
@@ -333,10 +419,10 @@ fn face(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) -> super::FaceLandmarks
 
 #[allow(clippy::too_many_arguments)]
 fn brow(mesh: &mut MeshData, style: BrowStyle, sx: f32, cx: f32, ey: f32, m: f32, hs: f32, hp: &crate::recipe::HeadParams, at: &dyn Fn(f32, f32) -> Vert) {
-    let bt = lerp(0.0035, 0.008, hp.brow_thickness.f()) * lerp(0.8, 1.1, m);
-    let by = 0.028 + hp.brow_height.c() * 0.012 + ey * 0.5;
-    let lift = 0.004 + hp.brow_tilt.c() * 0.012;
-    let w = if style == BrowStyle::Bushy { 0.027 } else { 0.024 };
+    let bt = lerp(0.0035, 0.008, hp.brow_thickness.f()) * lerp(0.8, 1.1, m) * 1.3;
+    let by = 0.0322 + hp.brow_height.c() * 0.012 + ey * 0.5;
+    let lift = 0.004 + hp.brow_tilt.c() * 0.0174;
+    let w = if style == BrowStyle::Bushy { 0.027 } else { 0.024 } * 1.025;
     let n = 6;
     let pts: Vec<(Vec3, f32)> = (0..n)
         .map(|i| {
@@ -364,7 +450,7 @@ fn brow(mesh: &mut MeshData, style: BrowStyle, sx: f32, cx: f32, ey: f32, m: f32
 }
 
 fn nose(mesh: &mut MeshData, hp: &crate::recipe::HeadParams, hs: f32, at: &dyn Fn(f32, f32, f32) -> Vert, inside: Vec3) {
-    let ns = lerp(0.75, 1.2, hp.nose_size.f());
+    let ns = lerp(0.75, 1.2, hp.nose_size.f()) * 1.125;
     let nw = 1.0 + hp.nose_width.c() * 0.35;
     let nl = 1.0 + hp.nose_length.c() * 0.3;
     let ty = 0.01;
@@ -401,28 +487,163 @@ fn nose(mesh: &mut MeshData, hp: &crate::recipe::HeadParams, hs: f32, at: &dyn F
 
 /// A bar through `pts` (centers with half heights), `depth` half-deep along Z: brows and mouths.
 fn strip(mesh: &mut MeshData, pts: &[(Vec3, f32)], depth: f32, skin: Skin, slot: C) {
+    let edges: Vec<(Vec3, Vec3)> = pts.iter().map(|&(p, h)| (p + Vec3::Y * h, p - Vec3::Y * h)).collect();
+    band(mesh, &edges, depth, skin, slot);
+}
+
+/// Like [`strip`], from (top, bottom) points, so tall bars can follow a sloping surface.
+fn band(mesh: &mut MeshData, edges: &[(Vec3, Vec3)], depth: f32, skin: Skin, slot: C) {
     let d = Vec3::Z * depth;
-    let corners: Vec<[Vert; 4]> = pts
+    let corners: Vec<[Vert; 4]> = edges
         .iter()
-        .map(|&(p, h)| {
+        .map(|&(top, bottom)| {
             let v = |q: Vec3| Vert { p: q, skin };
-            let up = Vec3::Y * h;
             // front-top, front-bottom, back-top, back-bottom
-            [v(p + up + d), v(p - up + d), v(p + up - d), v(p - up - d)]
+            [v(top + d), v(bottom + d), v(top - d), v(bottom - d)]
         })
         .collect();
-    for i in 0..pts.len() - 1 {
+    let center = |index: usize| (edges[index].0 + edges[index].1) * 0.5;
+    for i in 0..edges.len() - 1 {
         let (a, b) = (&corners[i], &corners[i + 1]);
         quad_out(mesh, a[1], b[1], b[0], a[0], Vec3::Z, slot);
         quad_out(mesh, a[3], b[3], b[2], a[2], Vec3::NEG_Z, slot);
         quad_out(mesh, a[0], b[0], b[2], a[2], Vec3::Y, slot);
         quad_out(mesh, a[1], b[1], b[3], a[3], Vec3::NEG_Y, slot);
     }
-    let n = pts.len() - 1;
-    for (i, out) in [(0, pts[0].0 - pts[1].0), (n, pts[n].0 - pts[n - 1].0)] {
+    let n = edges.len() - 1;
+    for (i, out) in [(0, center(0) - center(1)), (n, center(n) - center(n - 1))] {
         let c = &corners[i];
         quad_out(mesh, c[0], c[1], c[3], c[2], out, slot);
     }
+}
+
+/// Grin with teeth, round surprised mouth, or tongue out. `at(x, dy, dz)` is relative to the mouth.
+fn open_mouth(mesh: &mut MeshData, style: MouthStyle, half_width: f32, lip_height: f32, hs: f32, skin: Skin, at: &dyn Fn(f32, f32, f32) -> Vec3) {
+    let edges = |t: f32| -> (f32, f32) {
+        let smile = 0.0108 * t * t - 0.0036;
+        let open = 1.0 - t * t;
+        match style {
+            MouthStyle::Surprised => {
+                let half = 0.0115 * libm::sqrtf(1.0 - 0.9 * t * t);
+                (half - 0.002, -half - 0.002)
+            }
+            MouthStyle::TongueOut => (smile + 0.001, smile - 0.001 - 0.007 * open - lip_height * 0.3),
+            _ => (smile + 0.002, smile - 0.016 * open - lip_height * 0.4),
+        }
+    };
+    let width = if style == MouthStyle::Surprised { half_width * 0.55 } else { half_width };
+    let points = |reach: f32, height: &dyn Fn(f32) -> (f32, f32), dz: f32| -> Vec<(Vec3, Vec3)> {
+        (0..7)
+            .map(|i| {
+                let t = (i as f32 / 3.0 - 1.0) * reach;
+                let (top, bottom) = height(t);
+                (at(t * width, top, dz), at(t * width, bottom, dz))
+            })
+            .collect()
+    };
+    let depth = 0.005 * hs;
+    band(mesh, &points(1.0, &edges, 0.0), depth, skin, C::MouthInside);
+    let lip = lip_height * 0.55;
+    for upper in [true, false] {
+        let line = |t: f32| {
+            let (top, bottom) = edges(t);
+            let y = if upper { top } else { bottom };
+            (y + lip, y - lip)
+        };
+        band(mesh, &points(1.0, &line, 0.001), depth, skin, C::Lips);
+    }
+    if style == MouthStyle::OpenGrin {
+        let teeth = |t: f32| {
+            let top = edges(t).0 - lip * 0.6;
+            (top, top - 0.0055)
+        };
+        band(mesh, &points(0.78, &teeth, 0.0016), depth, skin, C::EyeWhite);
+    }
+    if style == MouthStyle::TongueOut {
+        let tongue = |t: f32| {
+            let top = edges(0.0).1 + 0.004;
+            (top, top - 0.021 * (1.0 - 2.4 * t * t).max(0.5))
+        };
+        band(mesh, &points(0.5, &tongue, 0.003), depth, skin, C::Lips);
+    }
+}
+
+/// Glasses or an eye patch, placed from the eyes.
+fn eyewear(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe, face: &super::FaceLandmarks) {
+    let style = r.outfit.eyewear;
+    if style == Eyewear::None {
+        return;
+    }
+    let (hs, skin, slot) = (hf.hs, hf.skin, C::Eyewear);
+    let front = |eye: Vec3| eye + Vec3::Z * 0.0115 * hs;
+    let thick = 0.0024 * hs;
+    let bar = |mesh: &mut MeshData, from: Vec3, to: Vec3| {
+        let along = (to - from) * 0.5;
+        let side = along.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::Z);
+        let up = side.cross(along).normalize();
+        // Overlap at the joints.
+        obox(mesh, (from + to) * 0.5, along + along.normalize() * thick * 0.6, up * thick, side * thick, skin, slot);
+    };
+    // A point just off the head, `height` above the eyes.
+    let head_point = |az: f32, height: f32| hf.shell(az, hf.e + height * hs, 0.006 * hs);
+    if style == Eyewear::EyePatch {
+        let radius = (face.eye_half.x * 1.15).max(face.eye_half.y * 1.15).max(0.018 * hs);
+        let center = front(face.eyes[0]);
+        let (u, v) = frame(Vec3::Z, Vec3::Y);
+        let disc = |dz: f32, size: f32| Ring { center: center + Vec3::Z * dz * hs, u, v, r: Vec2::splat(radius * size), square: 0.4, skin, side_skin: None, slot };
+        loft(mesh, &[disc(-0.005, 1.0), disc(0.001, 0.92)], 8, true, true);
+        let eye_height = (face.eyes[0].y - hf.e) / hs;
+        let top = center + Vec3::new(-radius * 0.6, radius * 0.7, 0.0);
+        let outer = center + Vec3::new(radius * 0.9, radius * 0.15, 0.0);
+        for path in [
+            vec![top, head_point(-0.45, 0.062), head_point(-PI / 2.0, 0.072), head_point(-2.4, 0.062), head_point(PI, 0.058)],
+            vec![outer, head_point(PI / 2.0, eye_height + 0.012), head_point(2.4, 0.045), head_point(PI, 0.058)],
+        ] {
+            for pair in path.windows(2) {
+                bar(mesh, pair[0], pair[1]);
+            }
+        }
+        return;
+    }
+    let spacing = (face.eyes[0].x - face.eyes[1].x).abs() * 0.5;
+    let half_width = (face.eye_half.x * 1.3).min(spacing - 0.004 * hs).max(0.012 * hs);
+    let half_height = (face.eye_half.y * 1.3).clamp(0.0135 * hs, 0.022 * hs);
+    for (eye, side) in [(face.eyes[0], 1.0f32), (face.eyes[1], -1.0)] {
+        let center = front(eye);
+        let corner = |x: f32, y: f32| center + Vec3::new(x * half_width, y * half_height, 0.0);
+        match style {
+            Eyewear::RoundGlasses => {
+                let point = |step: usize| {
+                    let angle = step as f32 / 10.0 * 2.0 * PI;
+                    corner(libm::cosf(angle) * 1.02, libm::sinf(angle) * 1.12)
+                };
+                for step in 0..10 {
+                    bar(mesh, point(step), point(step + 1));
+                }
+            }
+            Eyewear::SquareGlasses => {
+                let points = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+                for step in 0..4 {
+                    bar(mesh, points[step], points[(step + 1) % 4]);
+                }
+            }
+            _ => {
+                obox(mesh, center, Vec3::X * half_width * 1.16, Vec3::Y * half_height * 1.1, Vec3::Z * 0.002 * hs, skin, slot);
+                bar(mesh, corner(-1.2, 1.1), corner(1.2, 1.1));
+            }
+        }
+        // Temple: from the lens back along the side of the head to the ear.
+        let height = (eye.y - hf.e) / hs;
+        let outer = corner(side, 0.3);
+        let cheek = head_point(side * 1.15, height);
+        let temple = head_point(side * PI / 2.0, height);
+        let outward = |point: Vec3| Vec3::new(hf.ph.x + side * (point.x - hf.ph.x).abs().max((outer.x - hf.ph.x).abs() * 0.92), point.y, point.z);
+        bar(mesh, outer, outward(cheek));
+        bar(mesh, outward(cheek), temple);
+        bar(mesh, temple, temple - Vec3::Z * 0.022 * hs);
+    }
+    let bridge = |eye: Vec3, side: f32| front(eye) + Vec3::new(-side * half_width, half_height * 0.3, 0.0);
+    bar(mesh, bridge(face.eyes[0], 1.0), bridge(face.eyes[1], -1.0));
 }
 
 /// Quad wound so its normal points along `out`.
@@ -763,8 +984,8 @@ fn beard(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) {
     let len = r.beard.length.f();
     let hs = hf.hs;
     let skin = hf.skin;
-    let under_nose = Row { dy: -0.05, hw: lerp(hf.rows[1].hw, hf.rows[2].hw, 0.5), hd: lerp(hf.rows[1].hd, hf.rows[2].hd, 0.5), z: lerp(hf.rows[1].z, hf.rows[2].z, 0.5) };
-    let mid = HeadFrame::new(hf.ph, hf.e, hs, [hf.rows[0], hf.rows[1], under_nose, hf.rows[3], hf.rows[4], hf.rows[5]], skin);
+    let under_nose = Row { dy: -0.05 * hf.shape.tall, hw: lerp(hf.rows[1].hw, hf.rows[2].hw, 0.5), hd: lerp(hf.rows[1].hd, hf.rows[2].hd, 0.5), z: lerp(hf.rows[1].z, hf.rows[2].z, 0.5) };
+    let mid = HeadFrame::new(hf.ph, hf.e, hs, [hf.rows[0], hf.rows[1], under_nose, hf.rows[3], hf.rows[4], hf.rows[5]], hf.shape, skin);
 
     if matches!(style, BeardStyle::Stubble | BeardStyle::Short | BeardStyle::Full | BeardStyle::Chinstrap | BeardStyle::Goatee) {
         let grow = match style {
@@ -817,7 +1038,7 @@ fn beard(mesh: &mut MeshData, hf: &HeadFrame, r: &Recipe) {
     if matches!(style, BeardStyle::Mustache | BeardStyle::Full | BeardStyle::Short | BeardStyle::Goatee | BeardStyle::Handlebar) {
         let row = under_nose;
         for sx in [-1.0f32, 1.0] {
-            let root = Vec3::new(hf.ph.x + sx * 0.006 * hs, hf.e - 0.058 * hs, front_z(row) + 0.012 * hs);
+            let root = Vec3::new(hf.ph.x + sx * 0.006 * hs, hf.e - 0.058 * hf.shape.tall * hs, front_z(row) + 0.012 * hs);
             if style == BeardStyle::Handlebar {
                 // Long ends curling up.
                 let l = 0.04 + len * 0.04;
@@ -835,19 +1056,21 @@ fn hats(mesh: &mut MeshData, hf: &HeadFrame, sk: &Skeleton, r: &Recipe) {
     let skin = hf.skin;
     let (u, v) = frame(Vec3::Y, Vec3::Z);
     let ring = |c: Vec3, rr: Vec2, sq: f32, slot: C| Ring { center: c, u, v, r: rr, square: sq, skin, side_skin: None, slot };
-    let base_y = hf.e + 0.07 * hs;
+    let base_y = hf.e + 0.07 * hf.shape.tall * hs;
+    // Hats with their own outline widen with the head.
+    let fit = Vec2::new(hf.shape.depth, hf.shape.crown());
     let cx = Vec3::new(hf.ph.x, 0.0, hf.ph.z - 0.008 * hs);
     match r.outfit.hat {
         HatStyle::None => {}
         HatStyle::Wizard => {
             let at = |dy: f32, back: f32| cx + Vec3::new(0.0, base_y + dy * hs, -back * hs);
             // Brim.
-            loft(mesh, &[ring(at(0.0, 0.0), Vec2::splat(0.215 * hs), 0.0, C::Tertiary), ring(at(0.014, 0.0), Vec2::splat(0.215 * hs), 0.0, C::Tertiary)], 10, true, true);
+            loft(mesh, &[ring(at(0.0, 0.0), 0.215 * hs * fit, 0.0, C::Tertiary), ring(at(0.014, 0.0), 0.215 * hs * fit, 0.0, C::Tertiary)], 10, true, true);
             // Band + cone that bends back.
             let cone = [
-                ring(at(0.01, 0.0), Vec2::new(0.134, 0.128) * hs, 0.2, C::Leather),
-                ring(at(0.04, 0.0), Vec2::new(0.128, 0.122) * hs, 0.2, C::Tertiary),
-                ring(at(0.15, 0.02), Vec2::new(0.085, 0.082) * hs, 0.2, C::Tertiary),
+                ring(at(0.01, 0.0), Vec2::new(0.134, 0.128) * hs * fit, 0.2, C::Leather),
+                ring(at(0.04, 0.0), Vec2::new(0.128, 0.122) * hs * fit, 0.2, C::Tertiary),
+                ring(at(0.15, 0.02), Vec2::new(0.085, 0.082) * hs * fit, 0.2, C::Tertiary),
                 ring(at(0.26, 0.07), Vec2::new(0.05, 0.048) * hs, 0.2, C::Tertiary),
                 ring(at(0.31, 0.15), Vec2::new(0.02, 0.02) * hs, 0.2, C::Tertiary),
             ];
@@ -891,6 +1114,7 @@ fn hats(mesh: &mut MeshData, hf: &HeadFrame, sk: &Skeleton, r: &Recipe) {
                 tmp.ring(0, grow, if metal { C::Metal } else { C::Cloth })
             };
             let (lo, hi) = if metal { (0.052, 0.064) } else { (0.05, 0.08) };
+            let (lo, hi) = (lo * hf.shape.tall, hi * hf.shape.tall);
             // Outside the hair, however thick it is.
             let grow = (hair_off(r, false) + 0.008).max(0.026);
             let rings = [band(lo, grow + 0.001), band(hi, grow)];
@@ -907,12 +1131,12 @@ fn hats(mesh: &mut MeshData, hf: &HeadFrame, sk: &Skeleton, r: &Recipe) {
         }
         HatStyle::Brimmed => {
             let at = |dy: f32| cx + Vec3::new(0.0, base_y + dy * hs, 0.0);
-            loft(mesh, &[ring(at(0.0), Vec2::splat(0.235 * hs), 0.1, C::Leather), ring(at(0.012), Vec2::splat(0.225 * hs), 0.1, C::Leather)], 12, true, true);
+            loft(mesh, &[ring(at(0.0), 0.235 * hs * fit, 0.1, C::Leather), ring(at(0.012), 0.225 * hs * fit, 0.1, C::Leather)], 12, true, true);
             let crown = [
-                ring(at(0.008), Vec2::new(0.136, 0.13) * hs, 0.3, C::Tertiary),
-                ring(at(0.03), Vec2::new(0.134, 0.128) * hs, 0.3, C::Leather),
-                ring(at(0.1), Vec2::new(0.124, 0.116) * hs, 0.3, C::Leather),
-                ring(at(0.13), Vec2::new(0.1, 0.092) * hs, 0.3, C::Leather),
+                ring(at(0.008), Vec2::new(0.136, 0.13) * hs * fit, 0.3, C::Tertiary),
+                ring(at(0.03), Vec2::new(0.134, 0.128) * hs * fit, 0.3, C::Leather),
+                ring(at(0.1), Vec2::new(0.124, 0.116) * hs * fit, 0.3, C::Leather),
+                ring(at(0.13), Vec2::new(0.1, 0.092) * hs * fit, 0.3, C::Leather),
             ];
             loft(mesh, &crown, 8, false, true);
             loft_inside(mesh, &crown, 8, C::LeatherDark);
@@ -958,7 +1182,7 @@ fn hats(mesh: &mut MeshData, hf: &HeadFrame, sk: &Skeleton, r: &Recipe) {
             ];
             let rings: Vec<Ring> = rows
                 .iter()
-                .map(|&(y, z, d, w, _, skin)| Ring { center: Vec3::new(hf.ph.x, y, hf.ph.z + z * hs), u, v, r: Vec2::new(d, w) * hs, square: 0.2, skin, side_skin: None, slot: C::Tertiary })
+                .map(|&(y, z, d, w, _, skin)| Ring { center: Vec3::new(hf.ph.x, if y > y_clav + 0.1 * hs { e + (y - e) * hf.shape.tall } else { y }, hf.ph.z + z * hs), u, v, r: Vec2::new(d, w) * fit * hs, square: 0.2, skin, side_skin: None, slot: C::Tertiary })
                 .collect();
             let gaps: Vec<f32> = rows.iter().map(|r| r.4).collect();
             shell(mesh, &rings, &Shell { samples: 16, gaps: &gaps, keep: &|_, _| true, thickness: 0.012 * hs, inner_slot: C::LeatherDark, edge_slot: C::Tertiary, trim_cols: 0, trim_width: 0.0, front_drop: 0.0, poly_from: usize::MAX });
